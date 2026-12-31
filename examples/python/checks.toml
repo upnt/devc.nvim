@@ -1,0 +1,18 @@
+# プロジェクトのルール（エディタに依存しない）。CI はこのイメージの中で bin/devc-check を実行する。
+
+# CI が動くイメージ。image / dockerfile / compose のどれか 1 つ
+[environment]
+dockerfile = "Dockerfile"
+
+# check は書いた順に実行する（fix も同じ順。lint の修正のあとに整形する）
+[[check]]
+name = "lint"
+files = ["*.py"]
+run = "ruff check --output-format concise ."
+fix = "ruff check --fix {files}"
+
+[[check]]
+name = "format"
+files = ["*.py"]
+run = "ruff format --check ."
+fix = "ruff format {files}"

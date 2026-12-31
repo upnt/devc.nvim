@@ -1,0 +1,77 @@
+#!/bin/sh
+# checks.toml の検査を実行する（CI 用）。プロジェクトのイメージの中で、リポジトリのルートで動かす。
+#   devc-check            すべての check の run を実行し、1 つでも失敗したら 1 で終わる
+#   devc-check NAME...    指定した check だけ実行する
+#   devc-check --list     check の名前を表示する
+# POSIX sh と awk だけを使う。checks.toml の書式は devc の README を参照。
+set -u
+
+file=${DEVC_CHECKS:-checks.toml}
+if [ ! -f "$file" ]; then
+  echo "devc-check: $file がありません" >&2
+  exit 2
+fi
+
+# [[check]] ごとに「name<TAB>run」を 1 行で出す（文字列の \" \\ \t \n のエスケープを戻す）
+list=$(awk '
+  function unquote(v,    q, out, i, c, n) {
+    q = substr(v, 1, 1)
+    if (q == "\047") { sub(/^\047/, "", v); sub(/\047.*$/, "", v); return v }
+    out = ""
+    for (i = 2; i <= length(v); i++) {
+      c = substr(v, i, 1)
+      if (c == "\"") return out
+      if (c == "\\") {
+        n = substr(v, ++i, 1)
+        if (n == "n") c = "\n"; else if (n == "t") c = "\t"; else c = n
+      }
+      out = out c
+    }
+    return out
+  }
+  function flush() { if (inside && name != "") printf "%s\t%s\n", name, run }
+  /^[ \t]*\[\[[ \t]*check[ \t]*\]\]/ { flush(); inside = 1; name = ""; run = ""; next }
+  /^[ \t]*\[/ { flush(); inside = 0; next }
+  inside && /^[ \t]*(name|run)[ \t]*=/ {
+    key = $0; sub(/^[ \t]*/, "", key); sub(/[ \t]*=.*/, "", key)
+    val = $0; sub(/^[^=]*=[ \t]*/, "", val)
+    val = unquote(val)
+    gsub(/\t/, " ", val); gsub(/\n/, " ", val)
+    if (key == "name") name = val; else run = val
+  }
+  END { flush() }
+' "$file") || exit 2
+
+if [ "${1:-}" = "--list" ]; then
+  printf '%s\n' "$list" | cut -f1
+  exit 0
+fi
+
+failed=""
+count=0
+tab=$(printf '\t')
+while IFS="$tab" read -r name run; do
+  [ -n "$name" ] || continue
+  if [ $# -gt 0 ]; then
+    want=0
+    for n in "$@"; do [ "$n" = "$name" ] && want=1; done
+    [ "$want" = 1 ] || continue
+  fi
+  count=$((count + 1))
+  echo "== $name: $run"
+  if ! sh -c "$run" </dev/null; then
+    failed="$failed $name"
+  fi
+done <<EOF
+$list
+EOF
+
+if [ "$count" = 0 ]; then
+  echo "devc-check: 実行する check がありません" >&2
+  exit 2
+fi
+if [ -n "$failed" ]; then
+  echo "devc-check: 失敗:$failed" >&2
+  exit 1
+fi
+echo "devc-check: $count 件すべて通りました"
